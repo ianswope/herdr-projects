@@ -46,6 +46,7 @@ pub fn land(id: &str, g: &mut Guard, t: &Task, tree: &str, b: &str, how: &str) -
     };
     if new == parent { return landed(id, g, t, &format!("{b} at origin has this work already."), &head, &parent); }
     if called_off(g) { return Ok(()); }
+    g.check()?;
     // A plain push: git itself refuses it when the branch moved at origin since it was fetched.
     let most = match ms(&setting_text("merge.pushTimeout", Some(t))) { 0 => u64::MAX, l => l as u64 };
     let said = match git_slow(tp, &["push", "origin", &format!("{new}:refs/heads/{b}")], most) {

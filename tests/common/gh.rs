@@ -19,7 +19,8 @@ use sw::json::*;
 /// pull request's `headRefOid` is then what its head branch holds there (the one `pr create --head` named, or `headBranch`),
 /// and `newer` the checks of a commit pushed there after the one `view` names. The pull request's `body` is the one
 /// `pr create` or `pr edit` gave it last (or `view`'s own). `issueFail`: `issue close` fails with these words;
-/// `editFail`: `pr edit` does.
+/// `editFail`: `pr edit` does. `created`: the link `pr create` gives (pull/7 by default); `states`: what `pr view <n>`
+/// says the state of pull request n is, over `view`'s.
 #[derive(Default)]
 pub struct FakeGh { pub cfg: RefCell<Value>, pub log: RefCell<Vec<String>>, pub merged: Cell<bool>, late: Cell<i64>, head_branch: RefCell<String>, body: RefCell<Option<String>> }
 fn ok(out: &str) -> GhOut { GhOut { status: 0, stdout: if out.is_empty() { String::new() } else { format!("{out}\n") }, stderr: String::new() } }
@@ -48,7 +49,7 @@ impl FakeGh {
             ("pr", "create") => if c.b("createFail") { fail(c.s("createFail")) } else {
                 *self.head_branch.borrow_mut() = a.iter().position(|s| s == "--head").and_then(|i| a.get(i + 1)).cloned().unwrap_or_default();
                 *self.body.borrow_mut() = a.iter().position(|s| s == "--body").and_then(|i| a.get(i + 1)).cloned();
-                ok("https://github.com/o/r/pull/7")
+                ok(if c.b("created") { c.s("created") } else { "https://github.com/o/r/pull/7" })
             },
             ("pr", "edit") if c.b("editFail") => fail(c.s("editFail")),
             ("pr", "edit") => { if let Some(b) = a.iter().position(|s| s == "--body").and_then(|i| a.get(i + 1)) { *self.body.borrow_mut() = Some(b.clone()); } ok("") }
@@ -68,6 +69,7 @@ impl FakeGh {
                 if c.at("late").is_object() { let n = self.late.get(); self.late.set(n + 1); if n < c.at("late").i("times") { return ok(&json!({ "state": "OPEN", "headRefOid": c.at("late").at("head") }).to_string()); } }
                 let mut v = if c.at("view").is_object() { c.at("view").clone() } else { json!({ "state": "OPEN", "statusCheckRollup": [], "comments": [], "reviews": [], "author": { "login": "me" } }) };
                 if self.merged.get() { v["state"] = json!("MERGED"); }
+                if let Some(st) = a.get(2).map(|n| c.at("states").at(n.as_str())).filter(|s| s.is_string()) { v["state"] = st.clone(); }
                 if let Some(b) = self.body.borrow().clone() { v["body"] = json!(b); }
                 if c.b("origin") {
                     let at = self.pushed(&c);

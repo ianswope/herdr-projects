@@ -117,7 +117,7 @@ pub fn key(s: &mut State, p: &Press, fx: &mut Vec<Effect>) -> bool {
     }
     if esc || is(p, K::Settings) { leave(s); return true; }
     if is(p, K::Close) { return false; } // closing the board is the one key that is never the page's
-    if is(p, K::Up) || is(p, K::Down) { let at = (e.at as i64 + if is(p, K::Up) { -1 } else { 1 }).clamp(0, all.len() as i64 - 1).max(0) as usize; s.editing.as_mut().unwrap().at = at; return true; }
+    if is(p, K::Up) || is(p, K::Down) { if all.is_empty() { return true; } let at = (e.at as i64 + if is(p, K::Up) { -1 } else { 1 }).clamp(0, all.len() as i64 - 1).max(0) as usize; s.editing.as_mut().unwrap().at = at; return true; }
     let Some(row) = row else { return true };
     let whose = match &e.whose { Whose::Auto => "this automation's own", Whose::Task => "this task's own", Whose::You => "set by you", Whose::Repo(_) => "said in your entry for this repo", Whose::Coord(..) if row.b("coordRow") => "this coordinator's own, nor for this time", Whose::Coord(..) => if e.whose.then() == Whose::You { "set by you" } else { "said in your entry for this repo" } };
     if is(p, K::PutBack) { if !row.b("own") { s.flash(format!("{} is not {whose}: there is nothing to put back.", row.s("name")), Ink::Muted); } else { save(s, row.s("name"), None, fx); } return true; }

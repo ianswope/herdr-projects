@@ -46,3 +46,45 @@ fn a_commit_that_reaches_the_branch_while_it_is_being_merged_is_neither_merged_u
     assert_eq!(git(&w.root, &["rev-parse", &format!("{}~1", t.s("branch"))]), reviewed);
     assert!(!w.state().arr("workspaces").iter().any(|x| x.s("workspace_id") == t.at("link").s("workspace")));
 }
+
+#[test]
+fn a_branch_whose_worktree_is_gone_is_not_merged_and_not_deleted() {
+    let w = world_with(Opts { repo: true, settings: json!({ "review.when": "never" }), ..Default::default() });
+    let id = to_approval(&w, "Work");
+    let t = task(&id);
+    let branch = t.t("branch");
+    std::fs::remove_dir_all(t.s("worktree")).unwrap();
+    finish_line::approve(&id, None, false).unwrap();
+    let t = settle(&id);
+    assert_eq!(t.s("stage"), "approval", "{}", t.s("msg"));
+    assert_eq!(t.at("failure").s("title"), "Worktree missing, nothing merged");
+    assert!(git(&w.root, &["branch", "--list", &branch]).contains(&branch), "the branch is kept");
+    assert!(!w.root.join("f.txt").exists(), "nothing merged");
+}
+
+#[test]
+fn rebase_lands_your_checkout_as_a_fast_forward_and_says_so_when_it_cannot() {
+    let w = world_with(Opts { repo: true, settings: json!({ "review.when": "never", "merge.method": "rebase" }), ..Default::default() });
+    let id = to_approval(&w, "Work");
+    let before = git(&w.root, &["rev-parse", "HEAD"]);
+    // your checkout's reference-transaction hook refuses to move main: the fast-forward cannot happen
+    let hook = w.root.join(".git/hooks/reference-transaction");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\n[ \"$1\" = prepared ] || exit 0\ngrep -q ' refs/heads/main$' && exit 1\nexit 0\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    finish_line::approve(&id, None, false).unwrap();
+    let t = settle(&id);
+    assert_eq!(t.s("stage"), "approval", "{}", t.s("msg"));
+    assert_eq!(t.at("failure").s("title"), "Cannot fast-forward main");
+    assert_eq!(git(&w.root, &["rev-parse", "HEAD"]), before, "nothing merged");
+    // without the hook it lands as the reviewed commit itself, no merge commit
+    // (the refused ref update left git's checkout of the new files behind, which a real refusal does not)
+    std::fs::remove_file(&hook).unwrap();
+    git(&w.root, &["reset", "-q", "--hard", "HEAD"]);
+    let reviewed = git(Path::new(t.s("worktree")), &["rev-parse", "HEAD"]);
+    finish_line::approve(&id, None, false).unwrap();
+    let t = settle(&id);
+    assert_eq!(t.s("stage"), "done", "{}", t.at("failure"));
+    assert_eq!(git(&w.root, &["rev-parse", "HEAD"]), reviewed);
+}

@@ -127,3 +127,15 @@ fn the_menu_opens_your_settings_from_a_task_too() {
     let side = Value::Object(sw::webui::model::side::side_of(&mut b.s, &theme));
     assert!(!side.to_string().contains("your own settings"), "{side}");
 }
+
+#[test]
+fn the_arrows_on_a_settings_page_with_no_rows_yet_do_nothing() {
+    let w = world();
+    let mut b = open(&w.root, 120);
+    // yours before the loader has read them: the page has no rows
+    b.s.editing = Some(sw::board::state::Editing { id: b.s.sel.clone(), at: 0, typing: String::new(), whose: Whose::You });
+    b.s.full = true; b.s.data.mine = None;
+    assert!(sw::board::update::edit::rows(&b.s).is_empty());
+    b.press(&["down", "up"]);
+    assert_eq!(b.s.editing.as_ref().map(|e| e.at), Some(0));
+}

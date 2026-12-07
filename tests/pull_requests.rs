@@ -1,6 +1,7 @@
 //! Pull requests through a fake gh: pushed as a draft, merged through gh on approval, remembered while GitHub's checks
 //! run, watched; failed checks wake the agent; merged elsewhere without a newer local commit; comments of the human
-//! only wake the agent; a `Closes #N` line in its body for each issue of `merge.closes`.
+//! only wake the agent; a `Closes #N` line in its body for each issue of `merge.closes`. The board's push never
+//! overwrites a commit someone else pushed to the branch, and new work after its pull request merged opens a new one.
 use crate::common;
 use common::*;
 use crate::pull_requests_checks::waits;
@@ -177,4 +178,46 @@ fn a_cleared_merge_closes_leaves_no_closes_line_and_nothing_merges_while_it_cann
     assert_eq!(t.s("stage"), "done", "{}", t.at("failure"));
     assert!(!body_now(&w).contains("Closes"), "{}", body_now(&w));
     assert!(!t.s("msg").contains("closes") && !gh_log(&w).contains("issue close"), "{}", t.s("msg"));
+}
+
+fn at_origin(w: &World, b: &str) -> String { git(&w.root, &["ls-remote", "--heads", "origin", b]).split('\t').next().unwrap_or("").to_string() }
+
+#[test]
+fn a_commit_someone_pushed_to_the_pull_request_is_not_overwritten_when_the_agent_rebuilds_the_branch() {
+    let w = pr_world(json!({}));
+    let amend = json!(["-c", "user.email=agent@test", "-c", "user.name=agent", "commit", "--amend", "-qm", "v1 rebuilt"]);
+    w.script(json!({ "worker": [{ "files": { "f.txt": "v1\n" }, "commit": "v1", "note": "Did v1." }, { "files": { "f.txt": "v2\n" }, "git": [["add", "-A"], amend], "note": "Rebuilt it." }] }));
+    let id = to_approval(&w, "Leased");
+    let t = task(&id);
+    let b = t.t("branch");
+    assert_eq!(at_origin(&w, &b), t.s("prHead"));
+    // someone else pushes to the pull request's branch, and a fetch brings it here
+    let other = w.base.join("other");
+    git(&w.base, &["clone", "-q", "-b", &b, &git(&w.root, &["remote", "get-url", "origin"]), &other.display().to_string()]);
+    std::fs::write(other.join("theirs.txt"), "theirs\n").unwrap();
+    git(&other, &["add", "-A"]); git(&other, &["-c", "user.email=h@t", "-c", "user.name=h", "commit", "-qm", "theirs"]);
+    git(&other, &["push", "-q", "origin", &b]);
+    let theirs = git(&other, &["rev-parse", "HEAD"]);
+    git(Path::new(t.s("worktree")), &["fetch", "-q", "origin"]);
+    talk::tell(&id, "Rebuild it.", false).unwrap();
+    let t = settle(&id);
+    assert_eq!(at_origin(&w, &b), theirs, "their commit is still on the branch");
+    assert_eq!(t.at("failure").s("title"), "Could not push the branch", "{}", t.s("msg"));
+    assert!(t.at("failure").s("detail").contains("nothing was overwritten"), "{}", t.at("failure"));
+}
+
+#[test]
+fn new_work_on_a_task_whose_pull_request_was_merged_opens_a_new_one() {
+    let w = pr_world(json!({}));
+    w.script(json!({ "worker": [{ "files": { "f.txt": "v1\n" }, "commit": "v1", "note": "Did v1." }, { "files": { "f.txt": "v2\n" }, "commit": "v2", "note": "Did v2." }] }));
+    let id = to_approval(&w, "Again");
+    assert_eq!(task(&id).s("pr"), "https://github.com/o/r/pull/7");
+    // merged on GitHub; the task is worked on again before the board has seen that
+    w.gh_says(json!({ "states": { "7": "MERGED" }, "created": "https://github.com/o/r/pull/8" }));
+    talk::tell(&id, "One more thing.", false).unwrap();
+    let t = settle(&id);
+    assert_eq!(t.s("stage"), "approval", "{}", t.at("failure"));
+    assert_eq!(t.s("pr"), "https://github.com/o/r/pull/8", "{}", gh_log(&w));
+    assert!(!t.b("prMerged"));
+    assert_eq!(gh_log(&w).matches("pr create").count(), 2, "{}", gh_log(&w));
 }
