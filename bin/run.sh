@@ -1,15 +1,17 @@
 #!/bin/sh
 # herdr runs every plugin command through this file, with its server's environment (which may lack the user's PATH).
 # It runs the program, the first of:
-#   1. the one built from this checkout (target/release/herdr-projects), when no source file is newer than it;
+#   1. the one built from this checkout (target/release/herdr-projects), whenever there is one: a line on stderr says
+#      so when a source file is newer than it, and nothing is downloaded;
 #   2. the downloaded one for this platform, bin/herdr-projects-<os>-<arch>, when it is this checkout's version
 #      (Cargo.toml) or newer (`herdr-projects update` puts a newer one there); its version is in the .version file
 #      beside it, read without running it;
 #   3. that file, downloaded now from the GitHub release of this checkout's version: its checksum checked, renamed into
 #      place in one step, one download at a time (a second start waits for the first);
-#   4. failing that: an older build from this checkout, or an older download, with a line saying so. A failed
-#      download is tried again ten minutes later, not on every command.
+#   4. failing that: an older download, with a line saying so. A failed download is tried again ten minutes later,
+#      not on every command.
 # When there is none it says on stderr what to do and exits 1: it never waits long, so it never holds herdr up.
+# `run.sh hook` never downloads: with no program to run it exits 0 and says nothing (herdr's hooks must not wait).
 # `run.sh --fetch` only gets the program (the plugin's build step), building it from source when it cannot download.
 # HERDR_PROJECTS_RELEASES names another place for the releases (a fork, a mirror, a folder as file:///…).
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -20,8 +22,11 @@ fetch_only=""; [ "$1" = "--fetch" ] && { fetch_only=1; shift; }
 run() { [ -n "$fetch_only" ] && exit 0; exec "$@"; }
 
 built="$root/target/release/herdr-projects"
-fresh() { [ -x "$built" ] && [ -z "$(find "$root/src" "$root/crates" "$root/Cargo.toml" "$root/Cargo.lock" -newer "$built" 2>/dev/null | head -n 1)" ]; }
-fresh && run "$built" "$@"
+fresh() { [ -z "$(find "$root/src" "$root/crates" "$root/Cargo.toml" "$root/Cargo.lock" -newer "$built" 2>/dev/null | head -n 1)" ]; }
+if [ -x "$built" ]; then
+  fresh || say "using $built, which is older than its source: build it again (cd '$root' && cargo build --release)"
+  run "$built" "$@"
+fi
 
 want=$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' "$root/Cargo.toml" 2>/dev/null | head -n 1)
 case "$(uname -s)" in Linux) os=linux ;; Darwin) os=macos ;; *) os="" ;; esac
@@ -44,6 +49,11 @@ at_least() {
 }
 have() { [ -x "$prog" ] && v=$(cat "$prog.version" 2>/dev/null) && [ -n "$v" ] && at_least "$v" "$want"; }
 [ -n "$os" ] && [ -n "$arch" ] && have && run "$prog" "$@"
+# A hook never waits for a download: an older download runs, and with none it does nothing.
+if [ -z "$fetch_only" ] && [ "$1" = "hook" ]; then
+  [ -n "$os" ] && [ -n "$arch" ] && [ -x "$prog" ] && run "$prog" "$@"
+  exit 0
+fi
 
 gh_repo="https://github.com/eliasstravik/herdr-projects/releases/download/"
 fetch() {
@@ -100,8 +110,8 @@ else : > "$failed" 2>/dev/null; fi
 
 if [ -n "$fetch_only" ] && command -v cargo >/dev/null 2>&1; then
   say "building it from source instead: cargo build --release (a few minutes)"
-  (cd "$root" && cargo build --release --locked) && exit 0
+  (cd "$root" && cargo build --release --locked --target-dir "$root/target") && [ -x "$built" ] && exit 0
 fi
-[ -x "$built" ] && { say "using $built, which is older than its source: build it again (cd '$root' && cargo build --release)"; run "$built" "$@"; }
 [ -x "$prog" ] && { say "using the downloaded herdr-projects $(cat "$prog.version" 2>/dev/null), not $want"; run "$prog" "$@"; }
+say "no program: build it with cargo build --release (cd '$root' && cargo build --release)"
 exit 1

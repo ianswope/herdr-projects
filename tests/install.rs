@@ -180,15 +180,18 @@ fn real_programs_run_sh_downloads_once_and_runs_it() {
     let (b, _one) = scratch();
     if std::process::Command::new("curl").arg("--version").output().is_err() { eprintln!("no curl here: skipped"); return; }
     let p = plugin(&b, "0.3.0");
+    // A hook never downloads: with no program it does nothing, quietly.
+    assert_eq!(run_sh(&b, &["hook"]), (0, String::new(), String::new()));
     // No release of this version yet: said plainly, nothing to run.
-    let (code, out, err) = run_sh(&b, &["hook"]);
+    let (code, out, err) = run_sh(&b, &["board"]);
     assert_eq!((code, out.as_str()), (1, ""), "{err}");
-    assert!(err.contains("could not download") && err.contains("cargo build --release"), "{err}");
+    assert!(err.contains("could not download") && err.contains("no program: build it with cargo build --release"), "{err}");
     assert!(!p.join(format!("bin/{}.lock", asset_name(here()))).exists(), "no lock is left");
     // Not tried again on every command (each hook would wait for it), but by the build step.
     let prog = p.join("bin").join(asset_name(here()));
     let failed = PathBuf::from(format!("{}.failed", prog.display()));
-    assert!(!run_sh(&b, &["hook"]).2.contains("downloading"));
+    let (code, _, err) = run_sh(&b, &["board"]);
+    assert!(code == 1 && !err.contains("downloading") && err.contains("no program: build it with cargo build --release"), "{err}");
     publish(&b, "0.3.0", "release 0.3.0");
     let (code, _, err) = run_sh(&b, &["--fetch"]);
     assert!(code == 0 && err.contains("downloading herdr-projects 0.3.0") && !failed.exists(), "{err}");
@@ -211,12 +214,14 @@ fn real_programs_run_sh_downloads_once_and_runs_it() {
     publish(&b, "0.5.0", "release 0.5.0");
     std::fs::remove_file(&failed).unwrap(); // ten minutes later
     assert_eq!(run_sh(&b, &["board"]).1, "release 0.5.0 board\n");
-    // A program built from this checkout, newer than its source, comes first; once the source changes it does not.
+    // A program built from this checkout always comes first; older than its source, a line says so.
     exec(&p.join("target/release/herdr-projects"), "#!/bin/sh\necho \"built $*\"\n");
-    assert_eq!(run_sh(&b, &["board"]).1, "built board\n");
+    assert_eq!(run_sh(&b, &["board"]), (0, "built board\n".into(), String::new()));
     let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
     std::fs::File::options().write(true).open(p.join("src/main.rs")).unwrap().set_modified(later).unwrap();
-    assert_eq!(run_sh(&b, &["board"]).1, "release 0.5.0 board\n", "the source is newer than the build");
+    let (code, out, err) = run_sh(&b, &["board"]);
+    assert_eq!((code, out.as_str()), (0, "built board\n"), "the source is newer than the build: it still runs");
+    assert!(err.contains("older than its source") && !err.contains("downloading"), "{err}");
     // --fetch only gets the program.
-    assert_eq!(run_sh(&b, &["--fetch"]), (0, String::new(), String::new()));
+    assert_eq!(run_sh(&b, &["--fetch"]).0, 0);
 }

@@ -163,14 +163,16 @@ The program is one file per platform: `herdr-projects-linux-x86_64`, `-linux-aar
 
 Every command Herdr runs for the plugin goes through `bin/run.sh`, which runs the first of these it finds:
 
-1. a program built in this checkout (`target/release/herdr-projects`) that no source file is newer than;
+1. a program built in this checkout (`target/release/herdr-projects`), whenever there is one: when a source file is
+   newer than it, a line says so, and it still runs (nothing is downloaded over a build of your own);
 2. the downloaded one in `bin/`, when it is this checkout's version (`Cargo.toml`) or newer;
 3. that file, downloaded now from the project's GitHub release of this checkout's version: its checksum checked, put in
    place in one step, one download at a time;
-4. failing all that, an older build or an older download, with a line saying so. A download that failed is tried again
-   ten minutes later, not on every command (each of Herdr's hooks would wait for it).
+4. failing all that, an older download, with a line saying so. A download that failed is tried again ten minutes
+   later, not on every command.
 
-With none, it says what to do and stops at once, so Herdr is never held up.
+With none, it says what to do and stops at once, so Herdr is never held up. Herdr's hooks (`bin/run.sh hook`) never
+download: with no program they do nothing.
 
 - The plugin's build step (`sh bin/run.sh --fetch`) only gets the program, and builds it from source when it cannot
   download it.
