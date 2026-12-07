@@ -98,8 +98,12 @@ pub fn write_yours(name: &str, value: Option<&Value>, repo: &str) -> crate::err:
 }
 /// The same at any place in your file: `[]` your own, `["repos", <repo>]`, `["coordinators", "main"]`. A place left
 /// with nothing in it goes, and so does each part above it that it leaves empty.
+/// Under the settings' lock; a file that is there but not valid JSON is refused, never written over.
 pub fn write_at(name: &str, value: Option<&Value>, path: &[String]) -> crate::err::Res<()> {
-    let mut file = read_obj(&config_file()).unwrap_or_default();
+    with_lock("settings", || write_at_locked(name, value, path))
+}
+fn write_at_locked(name: &str, value: Option<&Value>, path: &[String]) -> crate::err::Res<()> {
+    let mut file = read_obj_to_change(&config_file())?;
     let parts: Vec<&str> = name.split('.').collect();
     {
         let mut at: &mut Obj = &mut file;

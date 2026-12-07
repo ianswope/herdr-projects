@@ -80,6 +80,15 @@ pub fn read_text(file: &Path) -> Option<String> { fs::read_to_string(file).ok() 
 /// A JSON file, or None when it is missing or not JSON.
 pub fn read_json(file: &Path) -> Option<Value> { read_text(file).and_then(|t| serde_json::from_str(&t).ok()) }
 pub fn read_obj(file: &Path) -> Option<Obj> { match read_json(file) { Some(Value::Object(o)) => Some(o), _ => None } }
+/// A JSON object file about to be changed and written back: empty when it is not there yet, an error when it is there
+/// but not a JSON object (a hand's typo), so the write that follows never wipes what is in it.
+pub fn read_obj_to_change(file: &Path) -> Res<Obj> {
+    let t = match fs::read_to_string(file) { Ok(t) => t, Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Obj::new()), Err(e) => return Err(e.into()) };
+    match serde_json::from_str::<Value>(&t) {
+        Ok(Value::Object(o)) => Ok(o),
+        _ => Err(Error::new(format!("{} is not valid JSON (a JSON object): fix it by hand first. Nothing was changed.", file.display()))),
+    }
+}
 /// Written whole or not at all: a temporary file beside it, then renamed over it.
 pub fn write_json(file: &Path, value: &Value) -> Res<()> {
     write_atomic(file, serde_json::to_string_pretty(&tidy(value.clone()))?.as_bytes())
