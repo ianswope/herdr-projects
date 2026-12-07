@@ -14,7 +14,7 @@ use crate::store::failures::{failure_patch, is_auth_failure};
 use crate::store::keys::{repo_keys, task_ref};
 use crate::store::repos::{folder_of, git_out, git_slow};
 use crate::store::settings::lookup::setting_text;
-use crate::store::tasks::Task;
+use crate::store::tasks::{update_wait, Change, Task};
 use crate::sync;
 use std::path::Path;
 
@@ -50,7 +50,7 @@ pub(super) fn landed(id: &str, g: &mut Guard, t: &Task, msg: &str, head: &str, c
     let mark = flow::spaces::tidy_mark(t, "always", head);
     // The issues its work closes (`merge.closes`), only once something landed.
     let closed = if head.is_empty() && commit.is_empty() { String::new() } else { super::closes::after_landing(t, &folder_of(t.s("id")), commit) };
-    let d = g.set(|t| {
+    let d = match g.set(|t| {
         if !commit.is_empty() { t.put("mergeCommit", commit); }
         // What GitHub's checks could not be read of (land/checks.rs) is said with it.
         let said = if t.b("checksUnread") { format!("{msg}. {}", t.s("checksUnread")) } else { msg.to_string() };
@@ -59,10 +59,26 @@ pub(super) fn landed(id: &str, g: &mut Guard, t: &Task, msg: &str, head: &str, c
         for k in ["failure", "prFailure", "mergeIntent", "lineAt", "lineTurn", "checksWait"] { t.put(k, Value::Null); }
         for k in ["autoMerge", "autoMergeLocal", "mergeFailed", "requireApproval"] { t.put(k, false); }
         if t.b("pr") { t.put("prMerged", true); t.put("prState", "merged"); }
-    })?;
+    }) {
+        Ok(d) => d,
+        // The task moved on (a turn of yours) while it merged: the merge is still recorded, the new turn left alone.
+        Err(e) if is_aborted(&e) => { merged_meanwhile(id, msg, commit); return Err(e); }
+        Err(e) => return Err(e),
+    };
     flow::sidebar::tell_sidebar(&d);
     tidy(id, "always");
     Ok(())
+}
+/// What landed, written whatever stage the task is in now: its stage, worktree and branch are not touched.
+fn merged_meanwhile(id: &str, msg: &str, commit: &str) {
+    let _ = update_wait(id, 10000, |t| {
+        if !commit.is_empty() { t.put("mergeCommit", commit); }
+        if t.b("pr") { t.put("prMerged", true); t.put("prState", "merged"); }
+        for k in ["mergeIntent", "lineAt", "lineTurn", "checksWait"] { t.put(k, Value::Null); }
+        for k in ["autoMerge", "autoMergeLocal", "mergeFailed"] { t.put(k, false); }
+        t.put("msg", format!("{msg} (while the task moved on)"));
+        Ok(Change::Write)
+    });
 }
 pub(super) fn reverify(id: &str, g: &mut Guard, t: &Task, why: &str, synced: Option<&sync::Synced>) -> Res<()> {
     g.set(|t| t.put("msg", why))?;
@@ -184,6 +200,7 @@ pub fn land_core(id: &str, g: &mut Guard) -> Res<()> {
         let how_flag = format!("--{how}");
         a.push(&how_flag);
         if !reviewed.is_empty() { a.extend(["--match-head-commit", reviewed.as_str()]); }
+        g.check()?; // a turn of yours since the last look: nothing merges
         let m = gh(&a, &root, 120000);
         if m.status != 0 {
             // GitHub's checks are still running, or a required review is missing: the approval is remembered.
@@ -229,6 +246,7 @@ pub fn land_core(id: &str, g: &mut Guard) -> Res<()> {
         // The commit that was checked and reviewed is the one merged, by its id.
         let head = { let v = t.at("mergeIntent").t("verifiedHead"); if v.is_empty() { git_out(&root, &["rev-parse", "--verify", &format!("refs/heads/{}", t.s("branch"))])? } else { v } };
         if called_off(g) { return Ok(None); }
+        g.check()?;
         if how == "squash" {
             if let Err(e) = git_out(&root, &["merge", "--squash", &head]) { return conflict(g, e); }
             if !git_out(&root, &["diff", "--cached", "--name-only"])?.is_empty() { if let Err(e) = git_out(&root, &["commit", "-m", &message]) { return conflict(g, e); } }
