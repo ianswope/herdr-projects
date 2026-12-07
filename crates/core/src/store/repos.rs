@@ -4,6 +4,7 @@ use crate::err::Res;
 use crate::json::*;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
 // ---- git plumbing -----------------------------------------------------------------------------------------------------
@@ -158,7 +159,7 @@ pub fn folder_for(reference: &str, fallback: &Path) -> Res<PathBuf> {
 /// `git <args>` with its status, output and error output, whatever it ended with; never asks for a password. Stopped
 /// at `timeout_ms`, it says so in git's own name (`git push did not end within 2m`), never as herdr's.
 pub fn git_full(cwd: &Path, args: &[&str], timeout_ms: u64) -> (i32, String, String) {
-    let child = Command::new("git").args(args).current_dir(cwd).env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    let child = Command::new("git").process_group(0).args(args).current_dir(cwd).env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
     let late = |e: crate::herdr::cli::HerdrError| if e.code == "timeout" { stopped(&format!("git {}", args.first().unwrap_or(&"")), timeout_ms) } else { e.message };
     match child.map_err(|e| e.to_string()).and_then(|c| crate::herdr::cli::wait_with_timeout(c, timeout_ms).map_err(late)) {
         Ok(r) => (r.status, r.stdout, r.stderr),

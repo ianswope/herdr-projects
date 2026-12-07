@@ -7,6 +7,7 @@ use crate::clock::now;
 use crate::json::*;
 use crate::store::files::*;
 use std::path::PathBuf;
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
 const KEPT: i64 = 3_600_000;
@@ -76,7 +77,7 @@ pub fn list_command(k: &str) -> String { std::iter::once(program(k)).chain(kind(
 /// What the program printed; None when it is not installed here; Err: why it gave nothing.
 pub fn run(prog: &str, args: &[&str]) -> Result<Option<String>, String> {
     let cmd = std::iter::once(prog).chain(args.iter().copied()).collect::<Vec<_>>().join(" ");
-    let child = match Command::new(prog).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+    let child = match Command::new(prog).process_group(0).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(c) => c,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("`{cmd}` could not be run: {e}")),

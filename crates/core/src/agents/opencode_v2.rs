@@ -7,6 +7,7 @@ use crate::err::Res;
 use crate::json::*;
 use std::cell::RefCell;
 use std::path::Path;
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 
@@ -22,7 +23,7 @@ pub fn is_v2() -> bool { let v = version_of("opencode"); !v.is_empty() && at_lea
 
 fn run(args: &[String]) -> Result<String, String> {
     if let Some(f) = FAKE.with(|x| x.borrow().clone()) { return f(args); }
-    let child = Command::new(super::kinds::program("opencode")).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("it did not start ({e})"))?;
+    let child = Command::new(super::kinds::program("opencode")).process_group(0).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("it did not start ({e})"))?;
     let o = crate::herdr::cli::wait_with_timeout(child, API_MS).map_err(|_| format!("it did not answer within {} s", API_MS / 1000))?;
     if o.status == 0 { Ok(o.stdout) } else { Err(if o.stderr.trim().is_empty() { o.stdout } else { o.stderr }.trim().to_string()) }
 }

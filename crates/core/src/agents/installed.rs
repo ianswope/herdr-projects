@@ -17,8 +17,9 @@ pub fn version_of(k: &str) -> String {
     if k.is_empty() || !k.chars().next().unwrap().is_ascii_lowercase() || !k.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-') { return String::new(); }
     let all = read_obj(&versions_file()).unwrap_or_default();
     if all.at(k).is_object() && now() - all.at(k).i("at") < 600000 { return all.at(k).t("v"); }
+    use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
-    let r = Command::new(super::kinds::program(k)).arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
+    let r = Command::new(super::kinds::program(k)).process_group(0).arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
         .map_err(|_| false).and_then(|c| crate::herdr::cli::wait_with_timeout(c, VERSION_MS).map_err(|_| true));
     let (v, found, late) = match &r {
         Ok(o) if o.status == 0 => (first_version(&o.stdout), true, false),

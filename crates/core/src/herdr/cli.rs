@@ -6,6 +6,7 @@ use crate::json::*;
 use std::cell::RefCell;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::time::Duration;
@@ -69,6 +70,7 @@ pub fn launch(socket: Option<&str>, args: &[String], input: &str, timeout_ms: u6
     if let Some(a) = args.iter().find(|a| a.len() > crate::agents::hand_limits::PROGRAM_ARG_MAX) { return Err(herr("too_long", format!("A text of {} bytes is too long to hand to herdr in one go: Linux takes at most {} bytes in one argument.", a.len(), crate::agents::hand_limits::PROGRAM_ARG_MAX))); }
     if let Some(f) = fake() { return Ok(f.run(args, input)); }
     let mut c = Command::new(bin());
+    c.process_group(0); // killed with all it started, at its time (wait_with_timeout)
     c.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // Never let the caller's own pane leak in as an implicit target: every command names its pane.
     for k in ["HERDR_PANE_ID", "HERDR_TAB_ID", "HERDR_WORKSPACE_ID", "HERDR_SESSION"] { c.env_remove(k); }
@@ -77,24 +79,36 @@ pub fn launch(socket: Option<&str>, args: &[String], input: &str, timeout_ms: u6
     if let Some(mut si) = child.stdin.take() { let _ = si.write_all(input.as_bytes()); }
     wait_with_timeout(child, timeout_ms)
 }
-/// Waits for a child, reading what it writes; kills it after `timeout_ms` (one too long to count: never).
+/// Waits for a child, reading what it writes; kills it after `timeout_ms` (one too long to count: never). A child
+/// started in a process group of its own (`process_group(0)`) is killed with everything it started; what it wrote is
+/// waited for no longer than the time left (a process it left behind may hold its output open).
 pub fn wait_with_timeout(mut child: std::process::Child, timeout_ms: u64) -> HRes<Ran> {
     use std::io::Read;
-    let mut out = child.stdout.take();
-    let mut err = child.stderr.take();
-    let t_out = std::thread::spawn(move || { let mut s = Vec::new(); if let Some(o) = out.as_mut() { let _ = o.read_to_end(&mut s); } s });
-    let t_err = std::thread::spawn(move || { let mut s = Vec::new(); if let Some(o) = err.as_mut() { let _ = o.read_to_end(&mut s); } s });
+    let reader = |o: Option<Box<dyn Read + Send>>| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || { let mut s = Vec::new(); if let Some(mut o) = o { let _ = o.read_to_end(&mut s); } let _ = tx.send(s); });
+        rx
+    };
+    let r_out = reader(child.stdout.take().map(|o| Box::new(o) as Box<dyn Read + Send>));
+    let r_err = reader(child.stderr.take().map(|o| Box::new(o) as Box<dyn Read + Send>));
     let until = std::time::Instant::now().checked_add(Duration::from_millis(timeout_ms));
+    let pid = child.id() as libc::pid_t;
+    // Only a child that leads a group of its own is killed as a group: never the caller's own group.
+    let kill_all = |child: &mut std::process::Child| { if unsafe { libc::getpgid(pid) } == pid { unsafe { libc::killpg(pid, libc::SIGKILL); } } let _ = child.kill(); };
     let status = loop {
         match child.try_wait() {
             Ok(Some(st)) => break st.code().unwrap_or(-1),
-            Ok(None) if until.is_some_and(|u| std::time::Instant::now() >= u) => { let _ = child.kill(); let _ = child.wait(); return Err(herr("timeout", "herdr did not answer in time")); }
+            Ok(None) if until.is_some_and(|u| std::time::Instant::now() >= u) => { kill_all(&mut child); let _ = child.wait(); return Err(herr("timeout", "herdr did not answer in time")); }
             Ok(None) => std::thread::sleep(Duration::from_millis(5)),
             Err(e) => return Err(herr("spawn_failed", e.to_string())),
         }
     };
-    let stdout = String::from_utf8_lossy(&t_out.join().unwrap_or_default()).into_owned();
-    let stderr = String::from_utf8_lossy(&t_err.join().unwrap_or_default()).into_owned();
+    let take = |rx: std::sync::mpsc::Receiver<Vec<u8>>| {
+        let got = match until { Some(u) => rx.recv_timeout(u.saturating_duration_since(std::time::Instant::now()).max(Duration::from_millis(200))).ok(), None => rx.recv().ok() };
+        String::from_utf8_lossy(&got.unwrap_or_default()).into_owned()
+    };
+    let stdout = take(r_out);
+    let stderr = take(r_err);
     Ok(Ran { status, stdout, stderr })
 }
 /// One command: its JSON result, or the error herdr gave.
