@@ -3,6 +3,7 @@
 use crate::common;
 use common::*;
 use serde_json::json;
+use sw::json::*;
 use sw::store::settings::change::set_value;
 use sw::store::settings::lookup::Scope;
 
@@ -41,7 +42,20 @@ fn the_inbox_never_sends_again_what_it_sent_when_a_line_is_half_written() {
     assert!(take_text(&id).unwrap().is_empty());
     assert!(pending_text(&id).is_empty());
     std::io::Write::write_all(&mut o, b"ee\"}\n").unwrap();
-    let got: Vec<String> = take_text(&id).unwrap().iter().map(|v| sw::json::text(&v["text"])).collect();
+    let got: Vec<String> = take_text(&id).unwrap().iter().map(|v| v.t("text")).collect();
     assert_eq!(got, vec!["three"], "only the new line, once it is whole");
     assert!(take_text(&id).unwrap().is_empty());
+}
+
+#[test]
+fn a_lost_task_counter_never_hands_out_a_number_already_taken() {
+    let w = world();
+    let a = sw::store::tasks::create(&w.root, "First", "", None).unwrap();
+    let b = sw::store::tasks::create(&w.root, "Second", "", None).unwrap();
+    std::fs::remove_file(sw::store::files::tasks_dir().join("proj").join("seq")).unwrap();
+    let c = sw::store::tasks::create(&w.root, "Third", "", None).unwrap();
+    assert_eq!(c.s("id"), "proj/3");
+    std::fs::write(sw::store::files::tasks_dir().join("proj").join("seq"), "not a number").unwrap();
+    assert_eq!(sw::store::tasks::create(&w.root, "Fourth", "", None).unwrap().s("id"), "proj/4");
+    assert_eq!((task(a.s("id")).t("title"), task(b.s("id")).t("title")), ("First".to_string(), "Second".to_string()));
 }

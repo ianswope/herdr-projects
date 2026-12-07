@@ -123,7 +123,10 @@ pub fn create(folder: &Path, title: &str, description: &str, owner: Option<&str>
     if t.title.is_empty() { crate::fail!("A task needs a title."); }
     with_lock(&format!("seq:{name}"), || {
         let seq = tasks_dir().join(&name).join("seq");
-        let n = read_json(&seq).map(|v| number(&v) as i64).unwrap_or(0) + 1;
+        // The highest number on disk counts too: a seq file lost or broken never hands out a number already taken.
+        let highest = read_dir_names(&tasks_dir().join(&name)).iter().filter_map(|n| if n.bytes().all(|b| b.is_ascii_digit()) { n.parse::<i64>().ok() } else { None }).max().unwrap_or(0);
+        let n = read_json(&seq).map(|v| number(&v) as i64).unwrap_or(0).max(highest) + 1;
+        if task_file(&format!("{name}/{n}")).exists() { crate::fail!("Task {name}/{n} is already there: nothing was written over."); }
         write_json(&seq, &json!(n))?;
         let now = now();
         let task = obj(json!({ "id": format!("{name}/{n}"), "repo": name, "n": n, "root": root.display().to_string(), "title": t.title,
