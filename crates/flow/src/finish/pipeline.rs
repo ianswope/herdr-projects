@@ -191,7 +191,9 @@ pub fn pipeline(id: &str, g: &mut Guard, text: &str, keep_intent: bool, reason: 
             let lease = super::push::lease(tp, &t);
             git_slow(tp, &["push", "-u", &lease, "origin", t.s("branch")], most).map_err(|e| if e.msg.contains(TIMED_OUT) { crate::err::Error::new(format!("{} (merge.pushTimeout): a slow pre-push hook? Raise it with herdr-projects set merge.pushTimeout 10m --repo {}", e.msg, t.s("repo"))) } else if let Some(m) = super::push::refused(&e.msg, t.s("branch")) { crate::err::Error::new(m) } else { e })?;
             let ph = git_out(tp, &["rev-parse", &format!("refs/remotes/origin/{}", t.s("branch"))])?;
-            g.set(|t| t.put("prHead", ph.clone()))?;
+            t = g.set(|t| t.put("prHead", ph.clone()))?;
+            // A pull request merged or closed since takes none of this work: a new one is opened for it.
+            if super::push::pr_over(&t, tp) { t = g.set(|t| { for k in super::push::PR_FIELDS { t.del(k); } })?; }
             let mut url = t.t("pr");
             if url.is_empty() {
                 // The issues whose `Closes #N` lines the board writes on it (`merge.closes`, land/closes.rs).

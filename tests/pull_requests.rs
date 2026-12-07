@@ -1,7 +1,7 @@
 //! Pull requests through a fake gh: pushed as a draft, merged through gh on approval, remembered while GitHub's checks
 //! run, watched; failed checks wake the agent; merged elsewhere without a newer local commit; comments of the human
 //! only wake the agent; a `Closes #N` line in its body for each issue of `merge.closes`. The board's push never
-//! overwrites a commit someone else pushed to the branch.
+//! overwrites a commit someone else pushed to the branch, and new work after its pull request merged opens a new one.
 use crate::common;
 use common::*;
 use crate::pull_requests_checks::waits;
@@ -206,3 +206,18 @@ fn a_commit_someone_pushed_to_the_pull_request_is_not_overwritten_when_the_agent
     assert!(t.at("failure").s("detail").contains("nothing was overwritten"), "{}", t.at("failure"));
 }
 
+#[test]
+fn new_work_on_a_task_whose_pull_request_was_merged_opens_a_new_one() {
+    let w = pr_world(json!({}));
+    w.script(json!({ "worker": [{ "files": { "f.txt": "v1\n" }, "commit": "v1", "note": "Did v1." }, { "files": { "f.txt": "v2\n" }, "commit": "v2", "note": "Did v2." }] }));
+    let id = to_approval(&w, "Again");
+    assert_eq!(task(&id).s("pr"), "https://github.com/o/r/pull/7");
+    // merged on GitHub; the task is worked on again before the board has seen that
+    w.gh_says(json!({ "states": { "7": "MERGED" }, "created": "https://github.com/o/r/pull/8" }));
+    talk::tell(&id, "One more thing.", false).unwrap();
+    let t = settle(&id);
+    assert_eq!(t.s("stage"), "approval", "{}", t.at("failure"));
+    assert_eq!(t.s("pr"), "https://github.com/o/r/pull/8", "{}", gh_log(&w));
+    assert!(!t.b("prMerged"));
+    assert_eq!(gh_log(&w).matches("pr create").count(), 2, "{}", gh_log(&w));
+}
