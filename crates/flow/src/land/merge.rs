@@ -205,6 +205,10 @@ pub fn land_core(id: &str, g: &mut Guard) -> Res<()> {
         return landed(id, g, &t, &format!("Merged: {}", t.s("pr")), &head, &seen.at("mergeCommit").t("oid"));
     }
     // No pull request: merge into the branch your checkout is on.
+    // A branch whose worktree is gone: nothing can be merged, and the branch is kept.
+    if tree.is_empty() && t.b("branch") {
+        return fail(g, "Worktree missing, nothing merged", &format!("Branch: {}\nWorktree: {}\n\nThe task's worktree is gone, so nothing was merged. The branch is kept.", t.s("branch"), if t.b("worktree") { t.s("worktree") } else { "none" }), &format!("Restore the worktree (git worktree add <folder> {}) or merge the branch yourself, then approve again.", t.s("branch")), no_fix());
+    }
     if tree.is_empty() { let m = if t.b("msg") && !t.s("msg").to_lowercase().starts_with("merging") { t.t("msg") } else { "Done".into() }; return landed(id, g, &t, &m, "", ""); }
     let local = (|| -> Res<Option<String>> {
         let mess = flow::git::dirty(&root);

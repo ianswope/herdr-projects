@@ -46,3 +46,18 @@ fn a_commit_that_reaches_the_branch_while_it_is_being_merged_is_neither_merged_u
     assert_eq!(git(&w.root, &["rev-parse", &format!("{}~1", t.s("branch"))]), reviewed);
     assert!(!w.state().arr("workspaces").iter().any(|x| x.s("workspace_id") == t.at("link").s("workspace")));
 }
+
+#[test]
+fn a_branch_whose_worktree_is_gone_is_not_merged_and_not_deleted() {
+    let w = world_with(Opts { repo: true, settings: json!({ "review.when": "never" }), ..Default::default() });
+    let id = to_approval(&w, "Work");
+    let t = task(&id);
+    let branch = t.t("branch");
+    std::fs::remove_dir_all(t.s("worktree")).unwrap();
+    finish_line::approve(&id, None, false).unwrap();
+    let t = settle(&id);
+    assert_eq!(t.s("stage"), "approval", "{}", t.s("msg"));
+    assert_eq!(t.at("failure").s("title"), "Worktree missing, nothing merged");
+    assert!(git(&w.root, &["branch", "--list", &branch]).contains(&branch), "the branch is kept");
+    assert!(!w.root.join("f.txt").exists(), "nothing merged");
+}
