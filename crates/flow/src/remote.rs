@@ -73,6 +73,7 @@ pub fn login_line(session: &str, remote: &str) -> String {
 }
 /// Run a command to its end or its time, as an SSH call is read.
 pub fn run_ended(mut c: std::process::Command, ms: u64) -> Ended {
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
     c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let child = match c.spawn() { Ok(ch) => ch, Err(e) => return Ended { error: e.to_string(), ms, ..Default::default() } };
     match crate::herdr::cli::wait_with_timeout(child, ms) {
@@ -86,6 +87,7 @@ pub fn run_ended(mut c: std::process::Command, ms: u64) -> Ended {
 pub fn ask(m: &Machine, what: &str, arg: Option<&Value>, ms: u64) -> Result<Value, Value> {
     let (cmd, args) = ssh_command(m, &format!("herdr-projects remote {what}{}", arg.map(|a| format!(" {}", b64(a))).unwrap_or_default()), false);
     let mut c = std::process::Command::new(cmd);
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
     c.args(args);
     let end = run_ended(c, ms);
     let j = if end.timed_out || !end.error.is_empty() { None } else { read_answer(&end.stdout) };

@@ -17,6 +17,7 @@ use std::process::{Command, Stdio};
 const FETCH_MS: u64 = 10000;
 fn quiet_git(root: &Path, args: &[&str]) -> Command {
     let mut c = Command::new("git");
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
     c.args(args).current_dir(root).env("GIT_TERMINAL_PROMPT", "0").env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes").stdin(Stdio::null());
     c
 }

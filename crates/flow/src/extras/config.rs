@@ -32,6 +32,7 @@ fn is_link() -> bool { std::fs::symlink_metadata(herdr_config()).map(|m| m.file_
 fn herdr_out(a: &[&str], env: Option<(&str, String)>) -> Option<(i32, String)> {
     if let Some(f) = crate::herdr::cli::fake() { let r = f.run(&a.iter().map(|x| x.to_string()).collect::<Vec<_>>(), ""); return Some((r.status, format!("{}{}", r.stdout, if r.stdout.is_empty() { r.stderr } else { String::new() }))); }
     let mut c = std::process::Command::new(crate::herdr::cli::bin());
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
     c.args(a).stdin(std::process::Stdio::null());
     if let Some((k, v)) = env { c.env(k, v); }
     let child = c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().ok()?;

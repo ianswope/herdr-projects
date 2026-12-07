@@ -23,6 +23,7 @@ pub fn send_bytes(m: &Machine, name: &str, kind: &str, bytes: &[u8], to: &For) -
     match to { For::Task(id) => meta["id"] = json!(id), For::Coordinator(level) => meta["to"] = json!(level) }
     let (cmd, args) = ssh_command(m, &format!("herdr-projects remote keep {}", b64(&meta)), false);
     let mut c = std::process::Command::new(cmd);
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
     c.args(args);
     let end = run_fed(c, bytes.to_vec(), SEND_MS);
     let answer = if end.timed_out || !end.error.is_empty() { None } else { read_answer(&end.stdout) };
