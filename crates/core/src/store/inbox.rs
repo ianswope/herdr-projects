@@ -15,14 +15,21 @@ pub fn queue_text(id: &str, text: &str, extra: Obj) -> Res<()> {
     append_line(&inbox_file(id), &Value::Object(e))
 }
 pub fn pending_text(id: &str) -> Vec<Value> { let all = read_lines(&inbox_file(id)); let off = offset(id).min(all.len()); all[off..].to_vec() }
+/// The text not taken yet, taken: under the task's lock, so two hooks never both deliver it. The offset never moves
+/// back (a file read short is no reason to send again what was sent).
 pub fn take_text(id: &str) -> Res<Vec<Value>> {
-    let all = read_lines(&inbox_file(id));
-    let off = offset(id).min(all.len());
-    write_json(&offset_file(id), &json!(all.len()))?;
-    Ok(all[off..].to_vec())
+    with_task_lock(id, 2000, || {
+        let all = read_lines(&inbox_file(id));
+        let was = offset(id);
+        if all.len() <= was { return Ok(vec![]); }
+        write_json(&offset_file(id), &json!(all.len()))?;
+        Ok(all[was..].to_vec())
+    })
 }
 /// Put taken text back (the delivery failed after all).
-pub fn untake_text(id: &str, count: usize) -> Res<()> { write_json(&offset_file(id), &json!(offset(id).saturating_sub(count))) }
+pub fn untake_text(id: &str, count: usize) -> Res<()> {
+    with_task_lock(id, 2000, || write_json(&offset_file(id), &json!(offset(id).saturating_sub(count))))
+}
 
 // ---- dispatcher instructions: siblings of the tasks on disk, so a running or failed one survives the board ---------
 fn dispatch_dir() -> PathBuf { data_dir().join("dispatch") }

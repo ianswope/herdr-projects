@@ -118,14 +118,11 @@ pub fn append_line(file: &Path, value: &Value) -> Res<()> {
     f.write_all(format!("{}\n", serde_json::to_string(&tidy(value.clone()))?).as_bytes())?;
     Ok(())
 }
-/// One JSON value a line; a file that cannot be read is no lines.
+/// One JSON value a line; a file that cannot be read is no lines. A line that does not parse (one still being
+/// written, at the end) is left out, and only it.
 pub fn read_lines(file: &Path) -> Vec<Value> {
     let Some(text) = read_text(file) else { return vec![] };
-    let mut out = vec![];
-    for l in text.split('\n').filter(|l| !l.is_empty()) {
-        match serde_json::from_str(l) { Ok(v) => out.push(v), Err(_) => return vec![] }
-    }
-    out
+    text.split('\n').filter(|l| !l.is_empty()).filter_map(|l| serde_json::from_str(l).ok()).collect()
 }
 
 pub fn pid_alive(pid: i64) -> bool {

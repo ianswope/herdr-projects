@@ -26,3 +26,22 @@ fn a_repos_file_that_does_not_parse_is_refused_and_kept_as_it_was() {
     assert!(e.msg.contains("not valid JSON"), "{}", e.msg);
     assert_eq!(read(&f), "{ \"proj\": ");
 }
+
+#[test]
+fn the_inbox_never_sends_again_what_it_sent_when_a_line_is_half_written() {
+    use sw::store::inbox::{pending_text, queue_text, take_text};
+    let w = world();
+    let id = w.add("Inbox");
+    queue_text(&id, "one", Default::default()).unwrap(); queue_text(&id, "two", Default::default()).unwrap();
+    assert_eq!(take_text(&id).unwrap().len(), 2);
+    // Another hook's line, caught half written: it is not there yet, and what was taken stays taken.
+    let f = sw::store::files::dir_of(&id).join("inbox.jsonl");
+    let mut o = std::fs::OpenOptions::new().append(true).open(&f).unwrap();
+    std::io::Write::write_all(&mut o, b"{\"text\":\"thr").unwrap();
+    assert!(take_text(&id).unwrap().is_empty());
+    assert!(pending_text(&id).is_empty());
+    std::io::Write::write_all(&mut o, b"ee\"}\n").unwrap();
+    let got: Vec<String> = take_text(&id).unwrap().iter().map(|v| sw::json::text(&v["text"])).collect();
+    assert_eq!(got, vec!["three"], "only the new line, once it is whole");
+    assert!(take_text(&id).unwrap().is_empty());
+}
