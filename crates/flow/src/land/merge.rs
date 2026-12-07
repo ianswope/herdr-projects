@@ -232,7 +232,14 @@ pub fn land_core(id: &str, g: &mut Guard) -> Res<()> {
         if how == "squash" {
             if let Err(e) = git_out(&root, &["merge", "--squash", &head]) { return conflict(g, e); }
             if !git_out(&root, &["diff", "--cached", "--name-only"])?.is_empty() { if let Err(e) = git_out(&root, &["commit", "-m", &message]) { return conflict(g, e); } }
-        } else if let Err(e) = git_out(&root, &["merge", if how == "rebase" { "--ff" } else { "--no-ff" }, "-m", &message, &head]) { return conflict(g, e); }
+        } else if how == "rebase" {
+            // Rebase makes no merge commit: the checkout's branch moves up to the reviewed commit, or nothing happens.
+            if let Err(e) = git_out(&root, &["merge", "--ff-only", &head]) {
+                fail(g, &format!("Cannot fast-forward {onto}"), &format!("Task branch: {}\nTarget branch: {onto}\nTarget commit: {target}\nReviewed: {head}\n\nmerge.method is rebase, which only moves {onto} forward to the reviewed commit, and {onto} has commits the task branch does not.\n\nGit output:\n{}\n\nNothing was merged.", t.s("branch"), e.msg),
+                    &format!("In your own worktree on {}, rebase onto {onto} ({target}), run the checks and commit. Finish again for review, then ask for merge approval.", t.s("branch")), Fail { agent_can_fix: true, auth: Some(false), keep_intent: false })?;
+                return Ok(None);
+            }
+        } else if let Err(e) = git_out(&root, &["merge", "--no-ff", "-m", &message, &head]) { return conflict(g, e); }
         let made = git_out(&root, &["rev-parse", "HEAD"]).unwrap_or_default();
         Ok(Some(format!("Merged into {onto}.|{head}|{made}")))
     })();
