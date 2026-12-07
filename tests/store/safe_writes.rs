@@ -59,3 +59,32 @@ fn a_lost_task_counter_never_hands_out_a_number_already_taken() {
     assert_eq!(sw::store::tasks::create(&w.root, "Fourth", "", None).unwrap().s("id"), "proj/4");
     assert_eq!((task(a.s("id")).t("title"), task(b.s("id")).t("title")), ("First".to_string(), "Second".to_string()));
 }
+
+/// The folder a command runs in, for one test: gone again when the test ends, even by a panic.
+struct Here;
+impl Drop for Here { fn drop(&mut self) { sw::store::tasks::set_here(None); } }
+
+#[test]
+fn a_bare_number_is_the_task_of_the_repo_the_command_runs_in_never_another_repos() {
+    use sw::store::tasks::{create, find, set_here};
+    let w = world();
+    let other = w.base.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    git(&other, &["init", "-q", "-b", "main"]);
+    create(&w.root, "Proj one", "", None).unwrap();
+    create(&w.root, "Proj two", "", None).unwrap();
+    create(&other, "Other one", "", None).unwrap();
+    let _here = Here;
+    // No repo to go by: a number two repos have is refused with both full ids, one only one has is that one.
+    set_here(None);
+    let e = find("1").unwrap_err().msg;
+    assert!(e.contains("proj/1") && e.contains("other/1"), "{e}");
+    assert_eq!(find("#2").unwrap().t("id"), "proj/2");
+    // In a repo: its own task, whatever the other repo has.
+    set_here(Some(w.root.clone()));
+    assert_eq!(find("1").unwrap().t("id"), "proj/1");
+    set_here(Some(other.clone()));
+    assert_eq!(find("#1").unwrap().t("id"), "other/1");
+    let e = find("2").unwrap_err().msg;
+    assert!(e.contains("proj/2"), "never another repo's task 2: {e}");
+}

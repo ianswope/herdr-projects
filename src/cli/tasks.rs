@@ -36,6 +36,7 @@ pub fn command(cmd: &str, a: &Args) -> Res<(Value, String)> {
     let rest = |n: usize| pos.iter().skip(n).cloned().collect::<Vec<_>>().join(" ");
     let flag = |k: &str| flags.get(k).filter(|v| !matches!(v, Value::Bool(_))).map(text);
     let here = context_folder();
+    crate::store::tasks::set_here(Some(here.clone())); // a bare task number is this folder's repo's
     let said = |r: finish_line_said::Said| (shown_of(r.task.s("id")), r.msg);
     // Who runs it decides what is allowed (autopilot/allow.rs): Some, a coordinator's autopilot turn.
     let me = caller();

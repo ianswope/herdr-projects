@@ -76,9 +76,28 @@ pub fn find(reference: &str) -> Res<Task> {
     if plain_id { if let Some(t) = get(s) { return Ok(t); } }
     if !by_key.is_empty() { if let Some(t) = get(&by_key) { return Ok(t); } }
     let num = s.trim_start_matches('#');
-    list(ListOpts { include_archived: true, ..Default::default() }).into_iter()
-        .find(|t| t.s("id").to_lowercase() == s.to_lowercase() || t.t("n") == num)
-        .ok_or_else(|| Error::new(format!("No task {reference}")))
+    let all = list(ListOpts { include_archived: true, ..Default::default() });
+    if !num.is_empty() && num.bytes().all(|b| b.is_ascii_digit()) { return by_number(reference, num, all); }
+    all.into_iter().find(|t| t.s("id").to_lowercase() == s.to_lowercase()).ok_or_else(|| Error::new(format!("No task {reference}")))
+}
+thread_local! { static HERE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) }; }
+/// The folder a command runs in (its context folder): a bare task number is that folder's repo's. None: no repo.
+pub fn set_here(folder: Option<PathBuf>) { HERE.with(|h| *h.borrow_mut() = folder); }
+/// A bare number (`7`, `#7`): the task of that number in the repo of the folder the command runs in. With no repo
+/// there, only a number one repo alone has: two repos' task 7 are told apart by their full ids, never by a guess.
+fn by_number(reference: &str, num: &str, all: Vec<Task>) -> Res<Task> {
+    let mut found: Vec<Task> = all.into_iter().filter(|t| t.t("n") == num).collect();
+    let here = HERE.with(|h| h.borrow().clone()).and_then(|f| repos::known_name_of(&f));
+    let ids = |l: &[Task]| l.iter().map(|t| t.t("id")).collect::<Vec<_>>().join(", ");
+    if let Some(repo) = here {
+        if let Some(i) = found.iter().position(|t| t.s("id").starts_with(&format!("{repo}/"))) { return Ok(found.swap_remove(i)); }
+        if !found.is_empty() { crate::fail!("No task {reference} in {repo}. Other repos have {}: name it by its full id.", ids(&found)); }
+    }
+    match found.len() {
+        0 => crate::fail!("No task {reference}"),
+        1 => Ok(found.remove(0)),
+        _ => crate::fail!("Task {reference} is in more than one repo: {}. Name it by its full id.", ids(&found)),
+    }
 }
 pub fn assert_unarchived(t: &Task) -> Res<()> {
     if t.b("archivedAt") { crate::fail!("{} is archived. Restore it before making changes.", t.s("id")); }

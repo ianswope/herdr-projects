@@ -97,7 +97,7 @@ pub fn repo_of(folder: &Path) -> Res<(String, PathBuf)> {
         let mut map = known_repos();
         // A repos.json that does not parse reads as no repos: never written over, which would lose every name in it.
         if map.is_empty() { read_obj_to_change(&repos_file())?; }
-        let found = map.iter().find(|(_, v)| { let p = PathBuf::from(text(v)); p == root || real(&p) == real(&root) }).map(|(k, _)| k.clone());
+        let found = name_in(&map, &root);
         let name = match found {
             Some(n) => n,
             None => {
@@ -117,6 +117,11 @@ pub fn repo_of(folder: &Path) -> Res<(String, PathBuf)> {
     super::keys_given::give_keys(Some(&found.0)); // at once, and again where it was taken away
     Ok(found)
 }
+fn name_in(map: &Obj, root: &Path) -> Option<String> {
+    map.iter().find(|(_, v)| { let p = PathBuf::from(text(v)); p == root || real(&p) == real(root) }).map(|(k, _)| k.clone())
+}
+/// The board's name of the repo a folder is in, when the board knows it already (nothing is named here).
+pub fn known_name_of(folder: &Path) -> Option<String> { name_in(&known_repos(), &primary_root(folder)) }
 /// The folder of a task's repo (its primary checkout); the home folder for a task in none.
 pub fn folder_of(id: &str) -> PathBuf {
     let repo = id.split('/').next().unwrap_or("");
