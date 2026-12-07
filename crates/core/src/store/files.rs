@@ -84,12 +84,24 @@ pub fn read_obj(file: &Path) -> Option<Obj> { match read_json(file) { Some(Value
 pub fn write_json(file: &Path, value: &Value) -> Res<()> {
     write_atomic(file, serde_json::to_string_pretty(&tidy(value.clone()))?.as_bytes())
 }
-pub fn write_atomic(file: &Path, bytes: &[u8]) -> Res<()> {
+pub fn write_atomic(file: &Path, bytes: &[u8]) -> Res<()> { write_atomic_mode(file, bytes, 0o666) }
+/// The same, the file made with this mode (less the umask). The temporary name is this process's and one more each
+/// time, so two threads never write the same one; it is on disk (fsync) before it takes the file's name.
+pub fn write_atomic_mode(file: &Path, bytes: &[u8], mode: u32) -> Res<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     if let Some(d) = file.parent() { fs::create_dir_all(d)?; }
-    let tmp = PathBuf::from(format!("{}.{}.tmp", file.display(), std::process::id()));
-    fs::write(&tmp, bytes)?;
-    fs::rename(&tmp, file)?;
-    Ok(())
+    let tmp = PathBuf::from(format!("{}.{}.{}.tmp", file.display(), std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let done = (|| -> Res<()> {
+        let mut f = OpenOptions::new().write(true).create_new(true).mode(mode).open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        fs::rename(&tmp, file)?;
+        Ok(())
+    })();
+    if done.is_err() { let _ = fs::remove_file(&tmp); }
+    done
 }
 pub fn append_line(file: &Path, value: &Value) -> Res<()> {
     if let Some(d) = file.parent() { fs::create_dir_all(d)?; }
